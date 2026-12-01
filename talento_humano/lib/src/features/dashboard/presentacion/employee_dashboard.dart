@@ -651,7 +651,7 @@ class _EmployeeDashboardState extends State<EmployeeDashboard> {
     final anios = emp.aniosCumplidos;
     final sugeridos = emp.diasVacacionesPorTabulador;
     final textoSugerencia = anios < 1
-        ? 'Aún no cumples 1 año de antigüedad (0 días por tabulador)'
+        ? 'Aún no cumples 1 año de antigüedad (0 días de acuardo a la tabla UnU)'
         : '$sugeridos días por antigüedad ($anios ${anios == 1 ? 'año' : 'años'})';
 
     return ListView(
@@ -704,7 +704,7 @@ class _EmployeeDashboardState extends State<EmployeeDashboard> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Tabulador de días según antigüedad',
+                  'Tabla de días según antigüedad',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 4),

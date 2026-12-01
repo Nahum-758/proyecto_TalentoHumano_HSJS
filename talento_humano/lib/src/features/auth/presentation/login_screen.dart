@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:talento_humano/src/app.dart';
 import 'package:talento_humano/src/core/hospital_theme.dart';
 import 'package:talento_humano/src/core/talento_humano_store.dart';
 
@@ -51,24 +50,6 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     final ruta = rol == 'admin' ? '/admin-dashboard' : '/employee-dashboard';
-    Navigator.pushReplacementNamed(context, ruta);
-  }
-
-  void _accesoRapidoDemo(String ruta) {
-    if (ruta == '/employee-dashboard') {
-      final primero = TalentoHumanoStore.instance.empleadosActivos.isNotEmpty
-          ? TalentoHumanoStore.instance.empleadosActivos.first.id
-          : null;
-      TalentoHumanoStore.instance.establecerSesionEmpleado(
-        primero,
-        rol: 'empleado',
-      );
-    } else {
-      TalentoHumanoStore.instance.establecerSesionEmpleado(
-        null,
-        rol: 'admin',
-      );
-    }
     Navigator.pushReplacementNamed(context, ruta);
   }
 
@@ -219,36 +200,6 @@ class _LoginScreenState extends State<LoginScreen> {
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
                   ),
-                  if (kModoDemo) ...[
-                    const SizedBox(height: 24),
-                    const Divider(),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Pruebas rápidas (Modo Demo)',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: Colors.black54),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () =>
-                                _accesoRapidoDemo('/employee-dashboard'),
-                            child: const Text('Entrar como Empleado'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () =>
-                                _accesoRapidoDemo('/admin-dashboard'),
-                            child: const Text('Entrar como Admin'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
                 ],
               ),
             ),

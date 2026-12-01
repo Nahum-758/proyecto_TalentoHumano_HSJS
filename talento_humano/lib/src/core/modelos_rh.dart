@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 // Modelos del diagrama de clases que faltaban en la app:
 // Departamento, Puesto, Notificacion, AdministradorRH, CalendarioLaboral,
 // Reporte y el enum EstadoLaboral.
@@ -189,6 +191,55 @@ class CalendarioLaboral {
   }
 }
 
+/// Contenido tabular de un reporte (para mostrarlo y exportarlo).
+class TablaReporte {
+  /// Líneas de resumen (totales, conteos por estatus, etc.).
+  final List<String> resumen;
+  final List<String> columnas;
+  final List<List<String>> filas;
+
+  const TablaReporte({
+    this.resumen = const [],
+    required this.columnas,
+    required this.filas,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'resumen': resumen,
+        'columnas': columnas,
+        'filas': filas,
+      };
+
+  static TablaReporte? fromJson(dynamic v) {
+    try {
+      if (v == null) return null;
+      final m = v is String ? jsonDecode(v) : v;
+      if (m is! Map) return null;
+      List<String> lista(dynamic x) =>
+          (x as List? ?? const []).map((e) => e.toString()).toList();
+      return TablaReporte(
+        resumen: lista(m['resumen']),
+        columnas: lista(m['columnas']),
+        filas: (m['filas'] as List? ?? const []).map(lista).toList(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Versión en texto que se muestra en la app.
+  String aTexto() {
+    final sb = StringBuffer();
+    for (final r in resumen) {
+      sb.writeln(r);
+    }
+    for (final f in filas) {
+      sb.writeln('• ${f.where((c) => c.isNotEmpty).join(' — ')}');
+    }
+    return sb.toString().trimRight();
+  }
+}
+
 /// Reporte generado por un administrador de RH.
 class Reporte {
   final String id;
@@ -200,6 +251,9 @@ class Reporte {
   /// Id del AdministradorRH que lo generó.
   final String? generadoPor;
 
+  /// Datos en forma de tabla (se usan para exportar a Word, Excel o PDF).
+  final TablaReporte? tabla;
+
   Reporte({
     required this.id,
     required this.tipoReporte,
@@ -207,6 +261,7 @@ class Reporte {
     required this.descripcion,
     this.parametros = '',
     this.generadoPor,
+    this.tabla,
   }) : fechaGeneracion = fechaGeneracion ?? DateTime.now();
 
   Map<String, dynamic> toMap() => {
@@ -216,6 +271,7 @@ class Reporte {
         'descripcion': descripcion,
         'parametros': parametros,
         'generado_por': generadoPor,
+        'datos': tabla?.toJson(),
       };
 
   factory Reporte.fromMap(Map<String, dynamic> m) => Reporte(
@@ -225,6 +281,7 @@ class Reporte {
         descripcion: (m['descripcion'] ?? '').toString(),
         parametros: (m['parametros'] ?? '').toString(),
         generadoPor: m['generado_por']?.toString(),
+        tabla: TablaReporte.fromJson(m['datos']),
       );
 }
 

@@ -692,10 +692,7 @@ class TalentoHumanoStore extends ChangeNotifier {
     }
   }
 
-  // ---------------------------------------------------------------------------
   // Búsquedas
-  // ---------------------------------------------------------------------------
-
   Empleado? buscarEmpleadoPorId(String id) {
     for (final e in _empleados) {
       if (e.id == id) return e;
@@ -755,10 +752,7 @@ class TalentoHumanoStore extends ChangeNotifier {
     return 'E${(max + 1).toString().padLeft(4, '0')}';
   }
 
-  // ---------------------------------------------------------------------------
   // Sesión
-  // ---------------------------------------------------------------------------
-
   void establecerSesionEmpleado(String? empleadoId, {String rol = 'empleado'}) {
     _empleadoActualId = empleadoId;
     _rolActual = rol;
@@ -772,10 +766,7 @@ class TalentoHumanoStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---------------------------------------------------------------------------
   // Persistencia local y sincronización
-  // ---------------------------------------------------------------------------
-
   void _cargarLista<T>(
     SharedPreferences prefs,
     String clave,
@@ -1052,10 +1043,7 @@ class TalentoHumanoStore extends ChangeNotifier {
     );
   }
 
-  // ---------------------------------------------------------------------------
   // Solicitudes (AdministradorRH "autoriza")
-  // ---------------------------------------------------------------------------
-
   Future<void> crearSolicitud(SolicitudPermiso solicitud) async {
     _solicitudes.insert(0, solicitud);
     notifyListeners();
@@ -1199,10 +1187,7 @@ class TalentoHumanoStore extends ChangeNotifier {
     await _remoto((c) => c.from('solicitudes').delete().eq('id', id));
   }
 
-  // ---------------------------------------------------------------------------
   // Incidencias (AdministradorRH "registra")
-  // ---------------------------------------------------------------------------
-
   Future<void> agregarIncidencia(RegistroIncidencia incidencia) async {
     _incidencias.insert(0, incidencia);
     notifyListeners();
@@ -1226,10 +1211,7 @@ class TalentoHumanoStore extends ChangeNotifier {
     await _remoto((c) => c.from('incidencias').delete().eq('id', id));
   }
 
-  // ---------------------------------------------------------------------------
   // Departamentos y puestos
-  // ---------------------------------------------------------------------------
-
   Future<void> guardarDepartamento(Departamento d) async {
     final idx = _departamentos.indexWhere((x) => x.id == d.id);
     if (idx >= 0) {
@@ -1422,8 +1404,8 @@ class TalentoHumanoStore extends ChangeNotifier {
     return true;
   }
 
-  /// Construye el contenido de un reporte sin guardarlo (útil para pruebas).
-  String construirContenidoReporte(
+  /// Construye los datos (tabla) de un reporte sin guardarlo.
+  TablaReporte construirTablaReporte(
     String tipo, {
     DateTime? desde,
     DateTime? hasta,
@@ -1431,35 +1413,59 @@ class TalentoHumanoStore extends ChangeNotifier {
   }) {
     bool deDepto(Empleado e) =>
         departamentoId == null || e.departamentoId == departamentoId;
-    final sb = StringBuffer();
 
     switch (tipo) {
       case TiposReporte.plantilla:
         final lista1 = empleadosActivos.where(deDepto).toList()
           ..sort((a, b) => a.nombre.compareTo(b.nombre));
-        sb.writeln('Colaboradores activos: ${lista1.length}');
-        for (final e in lista1) {
-          sb.writeln(
-            '• ${e.numeroEmpleado} ${e.nombre} — ${e.puesto} — '
-            '${nombreDepartamento(e.departamentoId)} — '
-            '${e.estadoLaboral.etiqueta} — ${e.antiguedadTexto}',
-          );
-        }
-        break;
+        return TablaReporte(
+          resumen: ['Colaboradores activos: ${lista1.length}'],
+          columnas: const [
+            'No.',
+            'Nombre',
+            'Puesto',
+            'Departamento',
+            'Estado',
+            'Antigüedad',
+          ],
+          filas: [
+            for (final e in lista1)
+              [
+                e.numeroEmpleado,
+                e.nombre,
+                e.puesto,
+                nombreDepartamento(e.departamentoId),
+                e.estadoLaboral.etiqueta,
+                e.antiguedadTexto,
+              ],
+          ],
+        );
       case TiposReporte.bajas:
         final lista2 = empleadosBaja
             .where(deDepto)
-            .where((e) => e.fechaBaja == null || _enRango(e.fechaBaja!, desde, hasta))
+            .where((e) =>
+                e.fechaBaja == null || _enRango(e.fechaBaja!, desde, hasta))
             .toList();
-        sb.writeln('Bajas en el periodo: ${lista2.length}');
-        for (final e in lista2) {
-          sb.writeln(
-            '• ${e.numeroEmpleado} ${e.nombre} — '
-            '${e.fechaBaja == null ? 's/f' : fmtFecha(e.fechaBaja!)} — '
-            '${e.motivoBaja.isEmpty ? 'Sin motivo' : e.motivoBaja}',
-          );
-        }
-        break;
+        return TablaReporte(
+          resumen: ['Bajas en el periodo: ${lista2.length}'],
+          columnas: const [
+            'No.',
+            'Nombre',
+            'Departamento',
+            'Fecha de baja',
+            'Motivo',
+          ],
+          filas: [
+            for (final e in lista2)
+              [
+                e.numeroEmpleado,
+                e.nombre,
+                nombreDepartamento(e.departamentoId),
+                e.fechaBaja == null ? 's/f' : fmtFecha(e.fechaBaja!),
+                e.motivoBaja.isEmpty ? 'Sin motivo' : e.motivoBaja,
+              ],
+          ],
+        );
       case TiposReporte.solicitudes:
         final lista3 = _solicitudes.where((s) {
           final emp = buscarEmpleadoPorId(s.idEmpleado);
@@ -1473,27 +1479,56 @@ class TalentoHumanoStore extends ChangeNotifier {
         for (final s in lista3) {
           porEstatus[s.estatus] = (porEstatus[s.estatus] ?? 0) + 1;
         }
-        sb.writeln('Solicitudes: ${lista3.length}');
-        porEstatus.forEach((k, v) => sb.writeln('  $k: $v'));
-        for (final s in lista3) {
-          sb.writeln(
-            '• ${s.nombreEmpleado} — ${s.tipo} — ${s.diasSolicitados} día(s) — '
-            '${fmtFecha(s.fechaInicio)} — ${s.estatus}',
-          );
-        }
-        break;
+        return TablaReporte(
+          resumen: [
+            'Solicitudes: ${lista3.length}',
+            for (final e in porEstatus.entries) '  ${e.key}: ${e.value}',
+          ],
+          columnas: const [
+            'Colaborador',
+            'Tipo',
+            'Días',
+            'Inicio',
+            'Fin',
+            'Estatus',
+          ],
+          filas: [
+            for (final s in lista3)
+              [
+                s.nombreEmpleado,
+                s.tipo,
+                '${s.diasSolicitados}',
+                fmtFecha(s.fechaInicio),
+                fmtFecha(s.fechaFin),
+                s.estatus,
+              ],
+          ],
+        );
       case TiposReporte.vacaciones:
         final lista4 = empleadosActivos.where(deDepto).toList()
           ..sort((a, b) => a.nombre.compareTo(b.nombre));
-        sb.writeln('Saldos de vacaciones (${lista4.length} colaboradores)');
-        for (final e in lista4) {
-          sb.writeln(
-            '• ${e.nombre}: usados ${e.diasVacacionesUsados} / '
-            '${e.diasVacacionesTotales}, disponibles ${e.diasVacacionesDisponibles} '
-            '(tabulador: ${e.diasVacacionesPorTabulador})',
-          );
-        }
-        break;
+        return TablaReporte(
+          resumen: ['Días de vacaciones (${lista4.length} colaboradores)'],
+          columnas: const [
+            'No.',
+            'Nombre',
+            'Usados',
+            'Totales',
+            'Disponibles',
+            'Por tabla',
+          ],
+          filas: [
+            for (final e in lista4)
+              [
+                e.numeroEmpleado,
+                e.nombre,
+                '${e.diasVacacionesUsados}',
+                '${e.diasVacacionesTotales}',
+                '${e.diasVacacionesDisponibles}',
+                '${e.diasVacacionesPorTabulador}',
+              ],
+          ],
+        );
       case TiposReporte.incidencias:
         final lista5 = _incidencias.where((i) {
           if (departamentoId != null) {
@@ -1505,17 +1540,89 @@ class TalentoHumanoStore extends ChangeNotifier {
           return _enRango(i.fecha, desde, hasta);
         }).toList();
         final rec = lista5.where((i) => i.tipo == 'Reconocimiento').length;
-        sb.writeln('Incidencias: ${lista5.length} '
-            '(reconocimientos: $rec, sanciones: ${lista5.length - rec})');
-        for (final i in lista5) {
-          sb.writeln('• ${fmtFecha(i.fecha)} — ${i.nombreEmpleado} — '
-              '${i.tipo}: ${i.titulo}');
-        }
-        break;
+        return TablaReporte(
+          resumen: [
+            'Incidencias: ${lista5.length} '
+                '(reconocimientos: $rec, sanciones: ${lista5.length - rec})',
+          ],
+          columnas: const [
+            'Fecha',
+            'Colaborador',
+            'Tipo',
+            'Título',
+            'Descripción',
+          ],
+          filas: [
+            for (final i in lista5)
+              [
+                fmtFecha(i.fecha),
+                i.nombreEmpleado,
+                i.tipo,
+                i.titulo,
+                i.descripcion,
+              ],
+          ],
+        );
       default:
-        sb.writeln('Tipo de reporte no reconocido: $tipo');
+        return TablaReporte(
+          resumen: ['Tipo de reporte no reconocido: $tipo'],
+          columnas: const [],
+          filas: const [],
+        );
     }
-    return sb.toString().trimRight();
+  }
+
+  /// Contenido en texto de un reporte (lo que se ve en la app).
+  String construirContenidoReporte(
+    String tipo, {
+    DateTime? desde,
+    DateTime? hasta,
+    String? departamentoId,
+  }) =>
+      construirTablaReporte(
+        tipo,
+        desde: desde,
+        hasta: hasta,
+        departamentoId: departamentoId,
+      ).aTexto();
+
+  /// Tabla de un reporte guardado. Los reportes generados antes de esta
+  /// versión no la tienen, así que se reconstruye con sus mismos filtros.
+  TablaReporte tablaDeReporte(Reporte r) {
+    if (r.tabla != null) return r.tabla!;
+    DateTime? desde;
+    DateTime? hasta;
+    String? depto;
+    try {
+      final m = jsonDecode(r.parametros) as Map<String, dynamic>;
+      desde = DateTime.tryParse('${m['desde']}');
+      hasta = DateTime.tryParse('${m['hasta']}');
+      depto = m['departamento_id']?.toString();
+    } catch (_) {}
+    return construirTablaReporte(
+      r.tipoReporte,
+      desde: desde,
+      hasta: hasta,
+      departamentoId: depto,
+    );
+  }
+
+  /// Texto de los filtros con que se generó un reporte.
+  String describirFiltros(Reporte r) {
+    try {
+      final m = jsonDecode(r.parametros) as Map<String, dynamic>;
+      final partes = <String>[];
+      if (m['departamento_id'] != null) {
+        partes.add(nombreDepartamento(m['departamento_id'].toString()));
+      }
+      final d = DateTime.tryParse('${m['desde']}');
+      final h = DateTime.tryParse('${m['hasta']}');
+      if (d != null) partes.add('desde ${fmtFecha(d)}');
+      if (h != null) partes.add('hasta ${fmtFecha(h)}');
+      return partes.isEmpty ? 'Sin filtros' : partes.join(' • ');
+    } catch (_) {
+      return r.parametros.isEmpty ? 'Sin filtros' : r.parametros;
+    }
   }
 
   Future<Reporte> generarReporte(
@@ -1529,22 +1636,31 @@ class TalentoHumanoStore extends ChangeNotifier {
       if (hasta != null) 'hasta': hasta.toIso8601String(),
       'departamento_id': ?departamentoId,
     };
+    final tabla = construirTablaReporte(
+      tipo,
+      desde: desde,
+      hasta: hasta,
+      departamentoId: departamentoId,
+    );
     final reporte = Reporte(
       id: _nuevoId('rep'),
       tipoReporte: tipo,
-      descripcion: construirContenidoReporte(
-        tipo,
-        desde: desde,
-        hasta: hasta,
-        departamentoId: departamentoId,
-      ),
+      descripcion: tabla.aTexto(),
       parametros: jsonEncode(params),
       generadoPor: administradorActual?.id,
+      tabla: tabla,
     );
     _reportes.insert(0, reporte);
     notifyListeners();
     await _guardarLocal();
-    await _remoto((c) => c.from('reportes').insert(reporte.toMap()));
+    await _remoto((c) async {
+      try {
+        await c.from('reportes').insert(reporte.toMap());
+      } catch (_) {
+        // Sin la columna "datos" en Supabase: guarda el resto.
+        await c.from('reportes').insert(reporte.toMap()..remove('datos'));
+      }
+    });
     return reporte;
   }
 
@@ -1555,9 +1671,7 @@ class TalentoHumanoStore extends ChangeNotifier {
     await _remoto((c) => c.from('reportes').delete().eq('id', id));
   }
 
-  // ---------------------------------------------------------------------------
   // Ciclo anual
-  // ---------------------------------------------------------------------------
 
   Future<void> reiniciarSaldosCicloAnual() async {
     final nuevaVigencia = finCicloAnual();

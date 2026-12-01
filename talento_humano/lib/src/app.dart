@@ -4,7 +4,9 @@ import 'package:talento_humano/src/features/dashboard/presentacion/admin_dashboa
 import 'package:talento_humano/src/features/dashboard/presentacion/employee_dashboard.dart';
 import 'package:talento_humano/src/features/auth/presentation/login_screen.dart';
 
-const bool kModoDemo = true;
+/// Accesos directos de prueba desactivados: solo se entra con una cuenta
+/// registrada (correo y contraseña).
+const bool kModoDemo = false;
 
 class TalentoHumanoApp extends StatelessWidget {
   const TalentoHumanoApp({super.key});

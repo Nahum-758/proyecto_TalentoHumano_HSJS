@@ -1005,8 +1005,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
                   ),
                   Text(
                     anios < 1
-                        ? 'Por tabulador: aún no cumple 1 año (0 días)'
-                        : 'Por tabulador: ${seleccionado.diasVacacionesPorTabulador} días (Disp. actuales: ${seleccionado.diasVacacionesDisponibles})',
+                        ? 'Por tabla: aún no cumple 1 año (0 días) UnU'
+                        : 'Por tabla: ${seleccionado.diasVacacionesPorTabulador} días (Disp. actuales: ${seleccionado.diasVacacionesDisponibles})',
                     style: const TextStyle(
                       fontWeight: FontWeight.w600,
                       color: HospitalBranding.azulMarino,
@@ -1025,7 +1025,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Tabulador de vacaciones según antigüedad',
+                  'Tabla de vacaciones según antigüedad',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 4),
@@ -1220,7 +1220,14 @@ class _AdminDashboardState extends State<AdminDashboard> {
               Expanded(child: cuerpo),
             ],
           ),
-          bottomNavigationBar: NavigationBar(
+          // 6 apartados: se muestran solo los íconos y el nombre del
+          // apartado activo, y solo se limita el tamaño de letra (sin tocar
+          // los márgenes de la pantalla) para que la barra no se amontone.
+          bottomNavigationBar: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.0,
+            child: NavigationBar(
+            labelBehavior:
+                NavigationDestinationLabelBehavior.onlyShowSelected,
             selectedIndex: _indiceActual,
             onDestinationSelected: (i) => setState(() => _indiceActual = i),
             destinations: const [
@@ -1237,7 +1244,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
               NavigationDestination(
                 icon: Icon(Icons.table_chart_outlined),
                 selectedIcon: Icon(Icons.table_chart),
-                label: 'Tabulador',
+                label: 'Tabla Vac. Antiguedad',
               ),
               NavigationDestination(
                 icon: Icon(Icons.settings_outlined),
@@ -1255,6 +1262,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 label: 'Reportes',
               ),
             ],
+            ),
           ),
         );
       },

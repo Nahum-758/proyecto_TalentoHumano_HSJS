@@ -1,7 +1,6 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:talento_humano/src/core/exportar_reporte.dart';
 import 'package:talento_humano/src/core/talento_humano_store.dart';
 
 /// Apartado de generación y consulta de reportes de RH.
@@ -51,22 +50,62 @@ class _AdminReportesViewState extends State<AdminReportesView> {
     if (mounted) _verReporte(rep);
   }
 
-  String _describirParametros(Reporte r) {
+  String _describirParametros(Reporte r) =>
+      TalentoHumanoStore.instance.describirFiltros(r);
+
+  bool _exportando = false;
+
+  Future<void> _exportar(Reporte r, FormatoReporte formato) async {
+    if (_exportando) return;
+    setState(() => _exportando = true);
+    final store = TalentoHumanoStore.instance;
     try {
-      final m = jsonDecode(r.parametros) as Map<String, dynamic>;
-      final partes = <String>[];
-      if (m['departamento_id'] != null) {
-        partes.add(TalentoHumanoStore.instance
-            .nombreDepartamento(m['departamento_id'].toString()));
+      final doc = DocumentoReporte(
+        titulo: 'Reporte: ${r.tipoReporte}',
+        encabezado: [
+          'Hospital San José Satélite - Talento Humano',
+          'Generado: ${TalentoHumanoStore.fmtFecha(r.fechaGeneracion)} '
+              '${r.fechaGeneracion.hour.toString().padLeft(2, '0')}:'
+              '${r.fechaGeneracion.minute.toString().padLeft(2, '0')}',
+          'Filtros: ${_describirParametros(r)}',
+        ],
+        tabla: store.tablaDeReporte(r),
+      );
+      final fecha = r.fechaGeneracion;
+      await ExportadorReporte.compartir(
+        formato,
+        doc,
+        nombreBase: 'Reporte_${r.tipoReporte}_'
+            '${fecha.year}${fecha.month.toString().padLeft(2, '0')}'
+            '${fecha.day.toString().padLeft(2, '0')}',
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo exportar: $e')),
+        );
       }
-      final d = DateTime.tryParse('${m['desde']}');
-      final h = DateTime.tryParse('${m['hasta']}');
-      if (d != null) partes.add('desde ${TalentoHumanoStore.fmtFecha(d)}');
-      if (h != null) partes.add('hasta ${TalentoHumanoStore.fmtFecha(h)}');
-      return partes.isEmpty ? 'Sin filtros' : partes.join(' • ');
-    } catch (_) {
-      return r.parametros.isEmpty ? 'Sin filtros' : r.parametros;
+    } finally {
+      if (mounted) setState(() => _exportando = false);
     }
+  }
+
+  Widget _botonesExportar(Reporte r) {
+    Widget boton(FormatoReporte f, IconData icono, Color color) =>
+        OutlinedButton.icon(
+          onPressed: _exportando ? null : () => _exportar(r, f),
+          icon: Icon(icono, color: color),
+          label: Text(f.etiqueta),
+        );
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        boton(FormatoReporte.word, Icons.description, Colors.blue.shade700),
+        boton(FormatoReporte.excel, Icons.table_chart, Colors.green.shade700),
+        boton(FormatoReporte.pdf, Icons.picture_as_pdf, Colors.red.shade700),
+      ],
+    );
   }
 
   void _verReporte(Reporte r) {
@@ -87,6 +126,13 @@ class _AdminReportesViewState extends State<AdminReportesView> {
                   style: const TextStyle(fontSize: 12, color: Colors.black54),
                 ),
                 const SizedBox(height: 10),
+                const Text(
+                  'Exportar como:',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                _botonesExportar(r),
+                const Divider(height: 24),
                 SelectableText(r.descripcion),
               ],
             ),
@@ -250,13 +296,55 @@ class _AdminReportesViewState extends State<AdminReportesView> {
                     '${_describirParametros(r)}',
                   ),
                   onTap: () => _verReporte(r),
-                  trailing: IconButton(
-                    tooltip: 'Eliminar',
-                    icon: Icon(
-                      Icons.delete_outline,
-                      color: Colors.red.shade700,
-                    ),
-                    onPressed: () => store.eliminarReporte(r.id),
+                  trailing: PopupMenuButton<String>(
+                    tooltip: 'Exportar o eliminar',
+                    onSelected: (v) {
+                      switch (v) {
+                        case 'word':
+                          _exportar(r, FormatoReporte.word);
+                          break;
+                        case 'excel':
+                          _exportar(r, FormatoReporte.excel);
+                          break;
+                        case 'pdf':
+                          _exportar(r, FormatoReporte.pdf);
+                          break;
+                        case 'eliminar':
+                          store.eliminarReporte(r.id);
+                          break;
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'word',
+                        child: ListTile(
+                          leading: Icon(Icons.description),
+                          title: Text('Exportar a Word'),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'excel',
+                        child: ListTile(
+                          leading: Icon(Icons.table_chart),
+                          title: Text('Exportar a Excel'),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'pdf',
+                        child: ListTile(
+                          leading: Icon(Icons.picture_as_pdf),
+                          title: Text('Exportar a PDF'),
+                        ),
+                      ),
+                      PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: 'eliminar',
+                        child: ListTile(
+                          leading: Icon(Icons.delete_outline),
+                          title: Text('Eliminar'),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

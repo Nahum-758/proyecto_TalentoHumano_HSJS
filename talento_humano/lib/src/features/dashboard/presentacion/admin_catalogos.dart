@@ -12,6 +12,8 @@ class AdminCatalogosView extends StatelessWidget {
       child: Column(
         children: [
           TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.center,
             tabs: [
               Tab(icon: Icon(Icons.apartment), text: 'Departamentos'),
               Tab(icon: Icon(Icons.badge_outlined), text: 'Puestos'),

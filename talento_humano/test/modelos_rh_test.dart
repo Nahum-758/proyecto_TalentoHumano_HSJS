@@ -1,5 +1,9 @@
+import 'dart:convert';
+
+import 'package:archive/archive.dart' as zip;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:talento_humano/src/core/exportar_reporte.dart';
 import 'package:talento_humano/src/core/talento_humano_store.dart';
 
 void main() {
@@ -172,6 +176,59 @@ void main() {
       final rep = await store.generarReporte(TiposReporte.plantilla);
       expect(rep.descripcion, contains('Colaboradores activos: 1'));
       expect(store.reportes, hasLength(1));
+    });
+  });
+
+  group('Exportar reportes', () {
+    const doc = DocumentoReporte(
+      titulo: 'Reporte: Plantilla activa',
+      encabezado: ['Hospital San José Satélite - Talento Humano'],
+      tabla: TablaReporte(
+        resumen: ['Colaboradores activos: 1'],
+        columnas: ['No.', 'Nombre', 'Puesto', 'Departamento', 'Estado'],
+        filas: [
+          ['E0001', 'José Núñez & <Co>', 'Enfermero', 'Enfermería', 'Activo'],
+        ],
+      ),
+    );
+
+    String leer(List<int> bytes, String ruta) {
+      final archivo = zip.ZipDecoder().decodeBytes(bytes).findFile(ruta);
+      expect(archivo, isNotNull, reason: 'falta $ruta');
+      return utf8.decode(archivo!.content as List<int>);
+    }
+
+    test('Excel (.xlsx) trae la tabla con caracteres escapados', () {
+      final bytes = ExportadorReporte.generarXlsx(doc);
+      final hoja = leer(bytes, 'xl/worksheets/sheet1.xml');
+      expect(hoja, contains('José Núñez &amp; &lt;Co&gt;'));
+      expect(hoja, contains('Enfermería'));
+      leer(bytes, '[Content_Types].xml');
+      leer(bytes, 'xl/workbook.xml');
+    });
+
+    test('Word (.docx) trae título y tabla', () {
+      final bytes = ExportadorReporte.generarDocx(doc);
+      final xml = leer(bytes, 'word/document.xml');
+      expect(xml, contains('Reporte: Plantilla activa'));
+      expect(xml, contains('<w:tbl>'));
+      expect(xml, contains('w:orient="landscape"'));
+    });
+
+    test('PDF se genera', () async {
+      final bytes = await ExportadorReporte.generarPdf(doc);
+      expect(ascii.decode(bytes.sublist(0, 4)), '%PDF');
+    });
+
+    test('la tabla se guarda y se recupera en JSON', () {
+      final r = Reporte(
+        id: 'r1',
+        tipoReporte: TiposReporte.plantilla,
+        descripcion: doc.tabla.aTexto(),
+        tabla: doc.tabla,
+      );
+      final copia = Reporte.fromMap(jsonDecode(jsonEncode(r.toMap())));
+      expect(copia.tabla!.filas.first[1], 'José Núñez & <Co>');
     });
   });
 }
