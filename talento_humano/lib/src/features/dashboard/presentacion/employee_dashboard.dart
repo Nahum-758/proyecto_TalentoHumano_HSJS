@@ -436,8 +436,9 @@ class _EmployeeDashboardState extends State<EmployeeDashboard> {
               IconButton(
                 tooltip: 'Cerrar sesión',
                 icon: const Icon(Icons.logout),
-                onPressed: () {
-                  store.cerrarSesion();
+                onPressed: () async {
+                  await store.cerrarSesion();
+                  if (!context.mounted) return;
                   Navigator.pushReplacementNamed(context, '/login');
                 },
               ),

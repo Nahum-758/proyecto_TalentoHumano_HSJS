@@ -231,4 +231,55 @@ void main() {
       expect(copia.tabla!.filas.first[1], 'José Núñez & <Co>');
     });
   });
+
+  group('Seguridad de cuentas', () {
+    test('la cuenta ya no guarda ni envía contraseñas', () {
+      final c = UsuarioCuenta.fromMap({
+        'id': 'u1',
+        'correo': 'ana@x.com',
+        'password': 'secreta',
+        'rol': 'empleado',
+        'empleado_id': 'e1',
+      });
+      expect(c.toMap().containsKey('password'), isFalse);
+      expect(c.activada, isFalse);
+      final activa = UsuarioCuenta.fromMap({
+        'id': 'u1',
+        'correo': 'ana@x.com',
+        'rol': 'empleado',
+        'auth_id': '00000000-0000-0000-0000-000000000001',
+      });
+      expect(activa.activada, isTrue);
+    });
+
+    test('sin conexión no inicia sesión y explica el motivo', () async {
+      final store = TalentoHumanoStore.instance;
+      expect(store.haySesion, isFalse);
+      final rol = await store.iniciarSesion(correo: 'a@b.com', password: 'x');
+      expect(rol, isNull);
+      expect(store.ultimoError, isNotNull);
+    });
+
+    test('si la cuenta no se puede crear, el empleado sí se guarda', () async {
+      final store = TalentoHumanoStore.instance;
+      final error = await store.guardarEmpleado(
+        Empleado(id: 'a', nombre: 'Ana', puesto: 'X', fechaIngreso: DateTime(2020)),
+        correo: 'ana@x.com',
+        password: '123456',
+      );
+      expect(error, isNotNull);
+      expect(store.buscarEmpleadoPorId('a'), isNotNull);
+    });
+
+    test('cerrar sesión borra los datos del teléfono', () async {
+      final store = TalentoHumanoStore.instance;
+      await store.guardarEmpleado(
+        Empleado(id: 'a', nombre: 'Ana', puesto: 'X', fechaIngreso: DateTime(2020)),
+      );
+      await store.cerrarSesion();
+      expect(store.empleadosActivos, isEmpty);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('hsjs_empleados_v1'), isNull);
+    });
+  });
 }

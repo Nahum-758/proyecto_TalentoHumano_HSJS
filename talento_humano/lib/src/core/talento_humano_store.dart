@@ -89,25 +89,32 @@ const List<RangoTabuladorVacaciones> kTabuladorVacacionesHsjs = [
   ),
 ];
 
+/// Cuenta de acceso. La contraseña NO se guarda aquí: la guarda
+/// Supabase Auth (cifrada) y la cuenta se liga con [authId].
 class UsuarioCuenta {
   final String id;
   final String correo;
-  final String password;
+  final String nombre;
   final String rol; // 'admin' o 'empleado'
   final String? empleadoId;
+  final String? authId;
 
   const UsuarioCuenta({
     required this.id,
     required this.correo,
-    required this.password,
+    this.nombre = '',
     required this.rol,
     this.empleadoId,
+    this.authId,
   });
+
+  /// true cuando la cuenta ya está en Supabase Auth (puede iniciar sesión).
+  bool get activada => authId != null && authId!.isNotEmpty;
 
   Map<String, dynamic> toMap() => {
         'id': id,
         'correo': correo,
-        'password': password,
+        'nombre': nombre,
         'rol': rol,
         'empleado_id': empleadoId,
       };
@@ -115,10 +122,27 @@ class UsuarioCuenta {
   factory UsuarioCuenta.fromMap(Map<String, dynamic> map) => UsuarioCuenta(
         id: (map['id'] ?? '').toString(),
         correo: (map['correo'] ?? '').toString(),
-        password: (map['password'] ?? '').toString(),
+        nombre: (map['nombre'] ?? '').toString(),
         rol: (map['rol'] ?? 'empleado').toString(),
         empleadoId: map['empleado_id']?.toString(),
+        authId: map['auth_id']?.toString(),
       );
+}
+
+/// Resultado de activar (migrar) las cuentas anteriores.
+class ResultadoMigracion {
+  final int activadas;
+
+  /// Cuentas cuya contraseña anterior era muy corta: se les asignó una
+  /// temporal que RH debe comunicar. Cada mapa: correo, nombre, password.
+  final List<Map<String, String>> temporales;
+  final List<String> errores;
+
+  const ResultadoMigracion({
+    required this.activadas,
+    required this.temporales,
+    required this.errores,
+  });
 }
 
 class Empleado {
@@ -579,6 +603,7 @@ class TalentoHumanoStore extends ChangeNotifier {
   static const String _kNotificacionesKey = 'hsjs_notificaciones_v1';
   static const String _kCalendarioKey = 'hsjs_calendario_v1';
   static const String _kReportesKey = 'hsjs_reportes_v1';
+  static const String _kRecordarKey = 'hsjs_recordar_sesion';
 
   final List<Empleado> _empleados = [];
   final List<UsuarioCuenta> _usuarios = [];
@@ -692,7 +717,10 @@ class TalentoHumanoStore extends ChangeNotifier {
     }
   }
 
+  // ---------------------------------------------------------------------------
   // Búsquedas
+  // ---------------------------------------------------------------------------
+
   Empleado? buscarEmpleadoPorId(String id) {
     for (final e in _empleados) {
       if (e.id == id) return e;
@@ -752,21 +780,124 @@ class TalentoHumanoStore extends ChangeNotifier {
     return 'E${(max + 1).toString().padLeft(4, '0')}';
   }
 
+  // ---------------------------------------------------------------------------
   // Sesión
+  // ---------------------------------------------------------------------------
+
   void establecerSesionEmpleado(String? empleadoId, {String rol = 'empleado'}) {
     _empleadoActualId = empleadoId;
     _rolActual = rol;
     notifyListeners();
   }
 
-  void cerrarSesion() {
+  /// true si hay una sesión de Supabase Auth abierta en este teléfono.
+  bool get haySesion {
+    if (!_supabaseActivo) return false;
+    try {
+      return Supabase.instance.client.auth.currentSession != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Cierra la sesión y borra del teléfono los datos descargados.
+  Future<void> cerrarSesion() async {
     _empleadoActualId = null;
     _usuarioActualId = null;
     _rolActual = null;
+    _limpiarMemoria();
     notifyListeners();
+    await _borrarLocal();
+    if (_supabaseActivo) {
+      try {
+        await Supabase.instance.client.auth.signOut();
+      } catch (_) {}
+    }
   }
 
+  void _limpiarMemoria() {
+    _empleados.clear();
+    _usuarios.clear();
+    _solicitudes.clear();
+    _incidencias.clear();
+    _departamentos.clear();
+    _puestos.clear();
+    _notificaciones.clear();
+    _calendario.clear();
+    _reportes.clear();
+  }
+
+  static String _mensajeAuth(AuthException e) {
+    final m = e.message.toLowerCase();
+    if (m.contains('invalid login') || m.contains('invalid credentials')) {
+      return 'Correo o contraseña incorrectos.';
+    }
+    if (m.contains('not confirmed')) {
+      return 'La cuenta no está confirmada. Contacta a Recursos Humanos.';
+    }
+    if (m.contains('rate limit') || m.contains('too many')) {
+      return 'Demasiados intentos. Espera un momento e inténtalo de nuevo.';
+    }
+    return e.message;
+  }
+
+  /// Lee la cuenta (rol y empleado) del usuario con sesión abierta.
+  Future<String?> _cargarCuentaActual() async {
+    final c = Supabase.instance.client;
+    final uid = c.auth.currentUser?.id;
+    if (uid == null) return null;
+    final fila =
+        await c.from('usuarios').select().eq('auth_id', uid).maybeSingle();
+    if (fila == null) return null;
+    final cuenta = UsuarioCuenta.fromMap(Map<String, dynamic>.from(fila));
+    _usuarioActualId = cuenta.id;
+    _empleadoActualId = cuenta.empleadoId;
+    _rolActual = cuenta.rol;
+    return cuenta.rol;
+  }
+
+  Future<String?> _entrarConSesion({required bool recordar}) async {
+    try {
+      final rol = await _cargarCuentaActual();
+      if (rol == null) {
+        await cerrarSesion();
+        _ultimoError = 'Tu cuenta no está habilitada en el sistema. '
+            'Contacta a Recursos Humanos.';
+        notifyListeners();
+        return null;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kRecordarKey, recordar);
+      await sincronizarDesdeSupabase();
+      notifyListeners();
+      return rol;
+    } catch (e) {
+      _ultimoError = 'No se pudo cargar tu cuenta. Revisa tu conexión.';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Al abrir la app: si quedó una sesión guardada y se pidió
+  /// "Recordarme", entra directo. Devuelve el rol o null.
+  Future<String?> restaurarSesion() async {
+    if (!haySesion) return null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(_kRecordarKey) != true) {
+        await cerrarSesion();
+        return null;
+      }
+    } catch (_) {
+      return null;
+    }
+    return _entrarConSesion(recordar: true);
+  }
+
+  // ---------------------------------------------------------------------------
   // Persistencia local y sincronización
+  // ---------------------------------------------------------------------------
+
   void _cargarLista<T>(
     SharedPreferences prefs,
     String clave,
@@ -787,7 +918,6 @@ class TalentoHumanoStore extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       _cargarLista(prefs, _kEmpleadosKey, _empleados, Empleado.fromMap);
-      _cargarLista(prefs, _kUsuariosKey, _usuarios, UsuarioCuenta.fromMap);
       _cargarLista(
           prefs, _kSolicitudesKey, _solicitudes, SolicitudPermiso.fromMap);
       _cargarLista(
@@ -809,7 +939,6 @@ class TalentoHumanoStore extends ChangeNotifier {
       Future<void> g(String k, Iterable<Map<String, dynamic>> v) =>
           prefs.setString(k, jsonEncode(v.toList()));
       await g(_kEmpleadosKey, _empleados.map((e) => e.toMap()));
-      await g(_kUsuariosKey, _usuarios.map((u) => u.toMap()));
       await g(_kSolicitudesKey, _solicitudes.map((s) => s.toMap()));
       await g(_kIncidenciasKey, _incidencias.map((i) => i.toMap()));
       await g(_kDepartamentosKey, _departamentos.map((d) => d.toMap()));
@@ -817,6 +946,26 @@ class TalentoHumanoStore extends ChangeNotifier {
       await g(_kNotificacionesKey, _notificaciones.map((n) => n.toMap()));
       await g(_kCalendarioKey, _calendario.map((d) => d.toMap()));
       await g(_kReportesKey, _reportes.map((r) => r.toMap()));
+    } catch (_) {}
+  }
+
+  Future<void> _borrarLocal() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final k in [
+        _kEmpleadosKey,
+        _kUsuariosKey, // versiones anteriores guardaban aquí las contraseñas
+        _kSolicitudesKey,
+        _kIncidenciasKey,
+        _kDepartamentosKey,
+        _kPuestosKey,
+        _kNotificacionesKey,
+        _kCalendarioKey,
+        _kReportesKey,
+        _kRecordarKey,
+      ]) {
+        await prefs.remove(k);
+      }
     } catch (_) {}
   }
 
@@ -849,13 +998,14 @@ class TalentoHumanoStore extends ChangeNotifier {
     _ultimoError = null;
     notifyListeners();
 
-    await cargarLocal();
-
-    if (!_supabaseActivo) {
+    // Sin sesión iniciada no se descarga nada (Supabase no lo permitiría).
+    if (!haySesion) {
       _cargando = false;
       notifyListeners();
       return;
     }
+
+    await cargarLocal();
 
     try {
       final c = Supabase.instance.client;
@@ -887,48 +1037,193 @@ class TalentoHumanoStore extends ChangeNotifier {
     }
   }
 
-  Future<String> iniciarSesion({
+  /// Inicia sesión con Supabase Auth. Devuelve el rol ('admin' o
+  /// 'empleado'), o null si falló (el motivo queda en [ultimoError]).
+  Future<String?> iniciarSesion({
     required String correo,
     required String password,
+    bool recordar = true,
   }) async {
     _ultimoError = null;
-    if (_usuarios.isEmpty) {
-      await sincronizarDesdeSupabase();
+    if (!_supabaseActivo) {
+      _ultimoError = 'No hay conexión con el servidor.';
+      notifyListeners();
+      return null;
     }
+    try {
+      await Supabase.instance.client.auth.signInWithPassword(
+        email: correo.trim(),
+        password: password,
+      );
+    } on AuthException catch (e) {
+      _ultimoError = _mensajeAuth(e);
+      notifyListeners();
+      return null;
+    } catch (_) {
+      _ultimoError = 'No se pudo conectar. Revisa tu conexión a internet.';
+      notifyListeners();
+      return null;
+    }
+    return _entrarConSesion(recordar: recordar);
+  }
 
-    final correoLimpio = correo.trim().toLowerCase();
-    UsuarioCuenta? encontrado;
-    for (final u in _usuarios) {
-      if (u.correo.trim().toLowerCase() == correoLimpio) {
-        encontrado = u;
-        break;
+  // ---------------------------------------------------------------------------
+  // Cuentas (Edge Function "gestionar-usuarios")
+  // ---------------------------------------------------------------------------
+
+  /// Cuentas anteriores que aún no pasan a Supabase Auth.
+  List<UsuarioCuenta> get cuentasPorActivar =>
+      _usuarios.where((u) => !u.activada).toList();
+
+  static String _textoError(Object e) {
+    final t = e.toString();
+    return t.startsWith('Exception: ') ? t.substring(11) : t;
+  }
+
+  Future<Map<String, dynamic>> _llamarFuncionUsuarios(
+    Map<String, dynamic> cuerpo,
+  ) async {
+    if (!_supabaseActivo) throw Exception('No hay conexión con el servidor.');
+    try {
+      final res = await Supabase.instance.client.functions.invoke(
+        'gestionar-usuarios',
+        body: cuerpo,
+      );
+      final data = res.data;
+      if (data is Map) return Map<String, dynamic>.from(data);
+      if (data is String && data.isNotEmpty) {
+        final m = jsonDecode(data);
+        if (m is Map) return Map<String, dynamic>.from(m);
       }
+      return <String, dynamic>{};
+    } on FunctionException catch (e) {
+      var msg = e.reasonPhrase ?? 'Error ${e.status}';
+      final d = e.details;
+      if (d is Map && d['error'] != null) {
+        msg = d['error'].toString();
+      } else if (d is String && d.isNotEmpty) {
+        try {
+          final m = jsonDecode(d);
+          msg = (m is Map && m['error'] != null) ? m['error'].toString() : d;
+        } catch (_) {
+          msg = d;
+        }
+      }
+      throw Exception(msg);
+    }
+  }
+
+  void _ponerCuenta(UsuarioCuenta cuenta) {
+    final idx = _usuarios.indexWhere((u) => u.id == cuenta.id);
+    if (idx >= 0) {
+      _usuarios[idx] = cuenta;
+    } else {
+      _usuarios.add(cuenta);
+    }
+  }
+
+  /// Crea o actualiza la cuenta de acceso de un empleado.
+  /// Devuelve un mensaje de error o null si todo salió bien.
+  Future<String?> _guardarCuenta(
+    Empleado emp, {
+    required String correo,
+    String? password,
+    required String rol,
+  }) async {
+    final pass = password?.trim() ?? '';
+    UsuarioCuenta? previa;
+    for (final u in _usuarios) {
+      if (u.empleadoId == emp.id) previa = u;
     }
 
-    if (encontrado == null) {
-      _ultimoError = 'Correo no registrado.';
+    final sinCambios = previa != null &&
+        previa.correo == correo &&
+        previa.rol == rol &&
+        previa.nombre == emp.nombre &&
+        pass.isEmpty;
+    if (sinCambios) return null;
+
+    // Cuenta anterior aún sin activar y sin contraseña nueva: solo se
+    // actualizan sus datos; se activará con "Activar cuentas".
+    if (previa != null && !previa.activada && pass.isEmpty) {
+      final cuenta = UsuarioCuenta(
+        id: previa.id,
+        correo: correo,
+        nombre: emp.nombre,
+        rol: rol,
+        empleadoId: emp.id,
+      );
+      _ponerCuenta(cuenta);
       notifyListeners();
-      return 'empleado';
+      await _remoto((c) => c.from('usuarios').upsert(cuenta.toMap()));
+      return null;
     }
 
-    if (encontrado.password != password) {
-      _ultimoError = 'Contraseña incorrecta';
+    try {
+      final r = await _llamarFuncionUsuarios({
+        'accion': 'guardar',
+        'usuario': {
+          'id': previa?.id,
+          'empleado_id': emp.id,
+          'nombre': emp.nombre,
+          'correo': correo,
+          'rol': rol,
+        },
+        if (pass.isNotEmpty) 'password': pass,
+      });
+      final fila = r['usuario'];
+      if (fila is Map) {
+        _ponerCuenta(UsuarioCuenta.fromMap(Map<String, dynamic>.from(fila)));
+        notifyListeners();
+      }
+      return null;
+    } catch (e) {
+      final msg = _textoError(e);
+      _ultimoError = msg;
       notifyListeners();
-      return 'empleado';
+      return msg;
     }
+  }
 
-    _empleadoActualId = encontrado.empleadoId;
-    _usuarioActualId = encontrado.id;
-    _rolActual = encontrado.rol;
-    notifyListeners();
-    return encontrado.rol;
+  /// Pasa a Supabase Auth las cuentas creadas con versiones anteriores.
+  Future<ResultadoMigracion> activarCuentasAnteriores() async {
+    try {
+      final r = await _llamarFuncionUsuarios({'accion': 'migrar'});
+      List<dynamic> lista(String k) => (r[k] as List?) ?? const [];
+      final resultado = ResultadoMigracion(
+        activadas: lista('migrados').length + lista('temporales').length,
+        temporales: [
+          for (final t in lista('temporales'))
+            if (t is Map)
+              {
+                'correo': '${t['correo'] ?? ''}',
+                'nombre': '${t['nombre'] ?? ''}',
+                'password': '${t['password'] ?? ''}',
+              },
+        ],
+        errores: [
+          for (final e in lista('errores'))
+            if (e is Map) '${e['correo']}: ${e['error']}' else '$e',
+        ],
+      );
+      await sincronizarDesdeSupabase();
+      return resultado;
+    } catch (e) {
+      return ResultadoMigracion(
+        activadas: 0,
+        temporales: const [],
+        errores: [_textoError(e)],
+      );
+    }
   }
 
   // ---------------------------------------------------------------------------
   // Empleados (AdministradorRH "gestiona" Empleado)
   // ---------------------------------------------------------------------------
 
-  Future<void> guardarEmpleado(
+  /// Guarda al empleado y, si se indica [correo], su cuenta de acceso.
+  /// Devuelve un mensaje de error de la cuenta, o null si todo salió bien.
+  Future<String?> guardarEmpleado(
     Empleado emp, {
     String? correo,
     String? password,
@@ -952,37 +1247,19 @@ class TalentoHumanoStore extends ChangeNotifier {
       _empleados.add(emp);
     }
 
-    UsuarioCuenta? cuenta;
-    if (correo != null && correo.trim().isNotEmpty) {
-      final uIdx = _usuarios.indexWhere((u) => u.empleadoId == emp.id);
-      final passFinal = (password != null && password.trim().isNotEmpty)
-          ? password.trim()
-          : (uIdx >= 0 ? _usuarios[uIdx].password : '1234');
-      cuenta = UsuarioCuenta(
-        id: uIdx >= 0 ? _usuarios[uIdx].id : _nuevoId('usr'),
-        correo: correo.trim(),
-        password: passFinal,
-        rol: rol,
-        empleadoId: emp.id,
-      );
-      if (uIdx >= 0) {
-        _usuarios[uIdx] = cuenta;
-      } else {
-        _usuarios.add(cuenta);
-      }
-    }
-
     notifyListeners();
     await _guardarLocal();
 
     final empFinal = emp;
-    final cuentaFinal = cuenta;
-    await _remoto((c) async {
-      await _upsertEmpleado(c, empFinal);
-      if (cuentaFinal != null) {
-        await c.from('usuarios').upsert(cuentaFinal.toMap());
-      }
-    });
+    await _remoto((c) => _upsertEmpleado(c, empFinal));
+
+    if (correo == null || correo.trim().isEmpty) return null;
+    return _guardarCuenta(
+      emp,
+      correo: correo.trim(),
+      password: password,
+      rol: rol,
+    );
   }
 
   /// Si la migración aún no agregó las columnas nuevas a `empleados`,
@@ -1043,7 +1320,10 @@ class TalentoHumanoStore extends ChangeNotifier {
     );
   }
 
+  // ---------------------------------------------------------------------------
   // Solicitudes (AdministradorRH "autoriza")
+  // ---------------------------------------------------------------------------
+
   Future<void> crearSolicitud(SolicitudPermiso solicitud) async {
     _solicitudes.insert(0, solicitud);
     notifyListeners();
@@ -1187,7 +1467,10 @@ class TalentoHumanoStore extends ChangeNotifier {
     await _remoto((c) => c.from('solicitudes').delete().eq('id', id));
   }
 
+  // ---------------------------------------------------------------------------
   // Incidencias (AdministradorRH "registra")
+  // ---------------------------------------------------------------------------
+
   Future<void> agregarIncidencia(RegistroIncidencia incidencia) async {
     _incidencias.insert(0, incidencia);
     notifyListeners();
@@ -1211,7 +1494,10 @@ class TalentoHumanoStore extends ChangeNotifier {
     await _remoto((c) => c.from('incidencias').delete().eq('id', id));
   }
 
+  // ---------------------------------------------------------------------------
   // Departamentos y puestos
+  // ---------------------------------------------------------------------------
+
   Future<void> guardarDepartamento(Departamento d) async {
     final idx = _departamentos.indexWhere((x) => x.id == d.id);
     if (idx >= 0) {
@@ -1671,7 +1957,9 @@ class TalentoHumanoStore extends ChangeNotifier {
     await _remoto((c) => c.from('reportes').delete().eq('id', id));
   }
 
+  // ---------------------------------------------------------------------------
   // Ciclo anual
+  // ---------------------------------------------------------------------------
 
   Future<void> reiniciarSaldosCicloAnual() async {
     final nuevaVigencia = finCicloAnual();

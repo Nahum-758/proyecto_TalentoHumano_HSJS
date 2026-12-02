@@ -59,6 +59,88 @@ class _AdminDashboardState extends State<AdminDashboard> {
     }
   }
 
+  /// Revisa correo y contraseña antes de guardar una cuenta.
+  /// [nueva]: el empleado aún no tiene cuenta (la contraseña es obligatoria).
+  String? _validarCuenta(String correo, String pass, {required bool nueva}) {
+    if (correo.isEmpty) {
+      return pass.isEmpty ? null : 'Escribe el correo de acceso.';
+    }
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(correo)) {
+      return 'Escribe un correo válido (ejemplo: nombre@hospital.com).';
+    }
+    if (nueva && pass.length < 6) {
+      return 'La contraseña debe tener al menos 6 caracteres.';
+    }
+    if (!nueva && pass.isNotEmpty && pass.length < 6) {
+      return 'La contraseña nueva debe tener al menos 6 caracteres.';
+    }
+    return null;
+  }
+
+  void _avisoCuenta(String? error) {
+    if (error == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('El empleado se guardó, pero la cuenta no: $error'),
+        duration: const Duration(seconds: 6),
+      ),
+    );
+  }
+
+  Future<void> _activarCuentas() async {
+    final store = TalentoHumanoStore.instance;
+    final r = await store.activarCuentasAnteriores();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Activación de cuentas'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Cuentas activadas: ${r.activadas}'),
+              if (r.temporales.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Estas cuentas tenían una contraseña de menos de 6 '
+                  'caracteres y se les asignó una temporal. Anótalas y '
+                  'entrégalas a cada persona (no se volverán a mostrar):',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                SelectableText(
+                  r.temporales
+                      .map((t) => '${t['correo']}  →  ${t['password']}')
+                      .join('\n'),
+                ),
+              ],
+              if (r.errores.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'No se pudieron activar:',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.red.shade800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                SelectableText(r.errores.join('\n')),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Listo'),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Campos de número de empleado, departamento y puesto para los diálogos.
   List<Widget> _camposOrganizacion({
     required StateSetter setModalState,
@@ -148,7 +230,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
     String? departamentoId;
     String? puestoId;
     final correoCtrl = TextEditingController();
-    final passCtrl = TextEditingController(text: '1234');
+    final passCtrl = TextEditingController();
+    String? errorCuenta;
     String rolSeleccionado = 'empleado';
     int vecesVac = 2;
     int diasPeriodo = 6;
@@ -268,9 +351,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 const SizedBox(height: 10),
                 TextField(
                   controller: passCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Contraseña inicial',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: 'Contraseña inicial (mínimo 6 caracteres)',
+                    border: const OutlineInputBorder(),
+                    errorText: errorCuenta,
+                    errorMaxLines: 3,
                   ),
                 ),
               ],
@@ -282,7 +367,18 @@ class _AdminDashboardState extends State<AdminDashboard> {
               child: const Text('Cancelar'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
+              onPressed: () {
+                final err = _validarCuenta(
+                  correoCtrl.text.trim(),
+                  passCtrl.text.trim(),
+                  nueva: true,
+                );
+                if (err != null) {
+                  setModalState(() => errorCuenta = err);
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
               child: const Text('Guardar'),
             ),
           ],
@@ -308,12 +404,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
         activo: true,
       );
 
-      await TalentoHumanoStore.instance.guardarEmpleado(
+      final error = await TalentoHumanoStore.instance.guardarEmpleado(
         emp,
         correo: correoCtrl.text.trim(),
-        password: passCtrl.text,
+        password: passCtrl.text.trim(),
         rol: rolSeleccionado,
       );
+      _avisoCuenta(error);
     }
   }
 
@@ -328,7 +425,9 @@ class _AdminDashboardState extends State<AdminDashboard> {
     String? puestoId = emp.puestoId;
     EstadoLaboral estadoLaboral = emp.estadoLaboral;
     final correoCtrl = TextEditingController(text: usrActual?.correo ?? '');
-    final passCtrl = TextEditingController(text: usrActual?.password ?? '');
+    // La contraseña actual no se puede leer (está cifrada); vacío = no cambiar.
+    final passCtrl = TextEditingController();
+    String? errorCuenta;
     String rolSeleccionado = usrActual?.rol ?? 'empleado';
 
     final vacUsadosCtrl =
@@ -427,9 +526,16 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 const SizedBox(height: 10),
                 TextField(
                   controller: passCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Contraseña',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: usrActual == null
+                        ? 'Contraseña (mínimo 6 caracteres)'
+                        : 'Nueva contraseña (vacío = no cambiar)',
+                    helperText: usrActual != null && !usrActual.activada
+                        ? 'Cuenta pendiente de activar'
+                        : null,
+                    border: const OutlineInputBorder(),
+                    errorText: errorCuenta,
+                    errorMaxLines: 3,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -676,7 +782,18 @@ class _AdminDashboardState extends State<AdminDashboard> {
               child: const Text('Cancelar'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
+              onPressed: () {
+                final err = _validarCuenta(
+                  correoCtrl.text.trim(),
+                  passCtrl.text.trim(),
+                  nueva: usrActual == null,
+                );
+                if (err != null) {
+                  setModalState(() => errorCuenta = err);
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
               child: const Text('Guardar cambios'),
             ),
           ],
@@ -733,12 +850,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
         );
       }
 
-      await store.guardarEmpleado(
+      final error = await store.guardarEmpleado(
         editado,
         correo: correoCtrl.text.trim(),
         password: passCtrl.text.trim().isEmpty ? null : passCtrl.text.trim(),
         rol: rolSeleccionado,
       );
+      _avisoCuenta(error);
     }
   }
 
@@ -1178,8 +1296,9 @@ class _AdminDashboardState extends State<AdminDashboard> {
               IconButton(
                 tooltip: 'Cerrar sesión',
                 icon: const Icon(Icons.logout),
-                onPressed: () {
-                  store.cerrarSesion();
+                onPressed: () async {
+                  await store.cerrarSesion();
+                  if (!context.mounted) return;
                   Navigator.pushReplacementNamed(context, '/login');
                 },
               ),
@@ -1214,6 +1333,26 @@ class _AdminDashboardState extends State<AdminDashboard> {
                     TextButton(
                       onPressed: () => store.sincronizarDesdeSupabase(),
                       child: const Text('Reintentar'),
+                    ),
+                  ],
+                ),
+              if (store.cuentasPorActivar.isNotEmpty)
+                MaterialBanner(
+                  backgroundColor: Colors.amber.shade50,
+                  leading: Icon(
+                    Icons.lock_outline,
+                    color: Colors.amber.shade900,
+                  ),
+                  content: Text(
+                    '${store.cuentasPorActivar.length} cuenta(s) creadas con '
+                    'la versión anterior aún no pueden iniciar sesión. '
+                    'Actívalas para pasarlas al acceso seguro.',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: _activarCuentas,
+                      child: const Text('Activar cuentas'),
                     ),
                   ],
                 ),

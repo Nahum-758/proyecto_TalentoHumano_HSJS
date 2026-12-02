@@ -18,6 +18,28 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _cargando = false;
 
   @override
+  void initState() {
+    super.initState();
+    // Si quedó una sesión guardada ("Recordarme"), entra directo.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _restaurar());
+  }
+
+  Future<void> _restaurar() async {
+    final store = TalentoHumanoStore.instance;
+    if (!store.haySesion) return;
+    setState(() => _cargando = true);
+    final rol = await store.restaurarSesion();
+    if (!mounted) return;
+    setState(() => _cargando = false);
+    if (rol != null) _irAlPanel(rol);
+  }
+
+  void _irAlPanel(String rol) {
+    final ruta = rol == 'admin' ? '/admin-dashboard' : '/employee-dashboard';
+    Navigator.pushReplacementNamed(context, ruta);
+  }
+
+  @override
   void dispose() {
     _correoController.dispose();
     _passwordController.dispose();
@@ -33,12 +55,13 @@ class _LoginScreenState extends State<LoginScreen> {
     final rol = await store.iniciarSesion(
       correo: _correoController.text.trim(),
       password: _passwordController.text,
+      recordar: _recordarme,
     );
 
     if (!mounted) return;
     setState(() => _cargando = false);
 
-    if (store.ultimoError != null) {
+    if (rol == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -49,8 +72,8 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    final ruta = rol == 'admin' ? '/admin-dashboard' : '/employee-dashboard';
-    Navigator.pushReplacementNamed(context, ruta);
+    _passwordController.clear();
+    _irAlPanel(rol);
   }
 
   @override
