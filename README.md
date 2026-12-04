@@ -9,17 +9,40 @@ App móvil (Flutter + Supabase) para que el área de Recursos Humanos del Hospit
 
 ---
 
-## Descarga e instalación
+## Guía de instalación
+
+**Requisitos:** teléfono Android (7.0 o superior recomendado), unos 150 MB libres y conexión a internet (los datos se guardan en línea).
 
 | Canal | Enlace |
 | --- | --- |
 | GitHub Releases | [Última versión](../../releases/latest) — archivo `app-release.apk` |
 | Uptodown | *(pega aquí el enlace de la ficha cuando la aprueben)* |
 
-1. Desde tu teléfono Android, abre cualquiera de los dos enlaces y descarga la app.
-2. Ábrelo. Si Android lo pide, permite **Instalar apps desconocidas** solo para la app desde la que lo abriste (navegador o Archivos).
-3. Si tenías una versión de prueba anterior, desinstálala primero.
-4. Inicia sesión con el correo y la contraseña que te dio Recursos Humanos. No hay registro público.
+### Opción A: desde GitHub Releases
+
+1. En el teléfono, abre el enlace **Última versión** de la tabla.
+2. En la sección **Assets**, toca **app-release.apk** para descargarlo (unos 57 MB).
+3. Cuando termine, toca la notificación de descarga o abre el archivo desde **Archivos → Descargas**.
+4. Si Android muestra *"Por tu seguridad, el teléfono no puede instalar apps desconocidas"*, toca **Configuración** y activa **Permitir de esta fuente** solo para la app desde la que abriste el archivo (Chrome o Archivos). Regresa con la flecha atrás.
+5. Toca **Instalar**. Si aparece un aviso de Google Play Protect, toca **Más detalles → Instalar de todas formas**: sale porque la app no viene de Play Store.
+6. Toca **Abrir**. La app queda en el menú con el ícono de TalentHuman HSJS.
+
+### Opción B: desde Uptodown
+
+1. Abre el enlace de Uptodown en el teléfono y toca **Descargar**.
+2. Sigue los pasos 3 a 6 de la opción A.
+
+### Primer uso
+
+1. Escribe el correo y la contraseña que te dio Recursos Humanos. **No hay registro público**: las cuentas las crea RH.
+2. Marca **Recordarme** si no quieres escribirlos cada vez.
+3. Según tu cuenta, la app abre el panel de **RH** o el de **empleado** (ver [Guía de uso](#guía-de-uso)).
+
+### Actualizar o desinstalar
+
+- **Actualizar:** descarga el APK nuevo e instálalo encima; tus datos se conservan porque están en línea.
+- **Si la instalación falla** con *"App no instalada"*, desinstala primero la versión anterior (sobre todo si era una versión de prueba) y vuelve a instalar.
+- **Desinstalar:** mantén presionado el ícono → **Desinstalar**.
 
 ## Funciones
 
